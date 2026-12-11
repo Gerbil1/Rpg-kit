@@ -232,7 +232,7 @@ function onPromptReady(data) {
 }
 
 /* ───────────── OOC ───────────── */
-const OOC_RE = /^\s*\(\(\s*ooc\s*:/i, RESUME_RE = /resume\s+(?:the\s+)?role[\s-]?play/i, CARD_RE = /\b(card|character sheet|profile|stat block|npc)\b/i;
+const OOC_RE = /(?:^|[\s(\[*])ooc\s*:/i, RESUME_RE = /resume\s+(?:the\s+)?role[\s-]?play/i, CARD_RE = /\b(card|character sheet|profile|stat block|npc)\b/i;
 const TPL = ['Name', 'Age', 'Race', 'Sex', 'Height', 'Weight', 'Face Details', 'Clothing', 'Breast Size and Shape', 'Genital Appearance', 'Personality', 'Likes', 'Dislikes', 'Sense of Humor', 'Quirks', 'Kinks', 'Skills', 'Occupation', 'History'];
 const RESUME_TXT = '[Roleplay resumes now. Return to in-character narration exactly where the scene left off, using any setup, gear and notes agreed out of character. No OOC commentary.]';
 function oocState() {
