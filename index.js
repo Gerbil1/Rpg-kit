@@ -5,7 +5,7 @@ const K = 'rpkit', BAG = 25;
 const C = () => SillyTavern.getContext();
 const SLOTS = ['head', 'lhand', 'rhand', 'cloth', 'chest', 'armor', 'under', 'shoes'];
 const SL = { head: 'head', lhand: 'lhand', rhand: 'rhand', cloth: 'cloth', clothing: 'cloth', chest: 'chest', bra: 'chest', armor: 'armor', armour: 'armor', under: 'under', underwear: 'under', shoes: 'shoes', feet: 'shoes' };
-const DEF = { inv: true, combat: true, group: true, roles: true, aistats: false };
+const DEF = { inv: true, combat: true, group: true, roles: true, aistats: false, ooc: true };
 const KW = /\b(attack\w*|stab\w*|slash\w*|slic(e|es|ed|ing)|punch\w*|kick\w*|strik(e|es|ing)|struck|shoot\w*|fires? at|lunge\w*|tackl\w*|ambush\w*|duel\w*|fight\w*|brawl\w*|battle\w*|combat|smash\w*|impal\w*|behead\w*|hack(s|ed|ing)?|grappl\w*|draws? (his |her |their |my |a |the )?(sword|blade|dagger|axe|bow|weapon|knife|gun|spear))\b/i;
 
 const clamp = (n, a, b) => Math.min(b, Math.max(a, n));
@@ -231,13 +231,33 @@ function onPromptReady(data) {
     } catch (e) { console.error('[rpkit]', e); }
 }
 
+/* ───────────── OOC ───────────── */
+const OOC_RE = /^\s*\(\(\s*ooc\s*:/i, RESUME_RE = /resume\s+(?:the\s+)?role[\s-]?play/i, CARD_RE = /\b(card|character sheet|profile|stat block|npc)\b/i;
+const TPL = ['Name', 'Age', 'Race', 'Sex', 'Height', 'Weight', 'Face Details', 'Clothing', 'Breast Size and Shape', 'Genital Appearance', 'Personality', 'Likes', 'Dislikes', 'Sense of Humor', 'Quirks', 'Kinks', 'Skills', 'Occupation', 'History'];
+const RESUME_TXT = '[Roleplay resumes now. Return to in-character narration exactly where the scene left off, using any setup, gear and notes agreed out of character. No OOC commentary.]';
+function oocState() {
+    let on = false, turned = -1, last = -1, lastText = '';
+    C().chat.forEach((m, i) => {
+        if (!m.is_user || m.is_system) return;
+        const t = m.mes || ''; last = i; lastText = t;
+        if (on && RESUME_RE.test(t) && t.length < 120) { on = false; turned = i; }
+        else if (!on && OOC_RE.test(t)) on = true;
+    });
+    return { on, resumeNow: !on && turned >= 0 && turned === last, lastText };
+}
+const oocText = last => `[OOC MODE: roleplay is PAUSED. Do not write in-character dialogue, narration, actions or scene continuation. Answer {{user}} directly as the AI, plainly and concisely, out of character. You may: set up starting gear (emit <inv> ops per the inventory rules, owner = the named character); accept information or direction (confirm briefly, and for anything that must persist add <note>one short standing instruction</note>); write character cards on request. All characters are adults (18+). Stay out of character until {{user}} says "resume roleplay".]`
+    + (CARD_RE.test(last) ? '\nCharacter cards must use exactly this template, every field filled, in this order, bold label then value:\n' + TPL.map(f => `**${f}:**`).join('\n') + '\nInvent fitting details for any field not given, consistent with the story so far.' : '');
+
 /* ───────────── EVENTS ───────────── */
 async function onGen(type, params, dry) {
     try {
         if (dry || type === 'quiet' || type === 'impersonate') return;
         const c = C(), st = cfg(), s = S();
+        const o = st.ooc ? oocState() : { on: false, resumeNow: false, lastText: '' };
         P('rpkit_inv', st.inv ? invText() : '');
-        if (st.combat) {
+        P('rpkit_ooc', o.on ? oocText(o.lastText) : o.resumeNow ? RESUME_TXT : '', 0);
+        P('rpkit_nts', s.nts && s.nts.length ? `[Standing notes: ${s.nts.join('; ')}]` : '');
+        if (st.combat && !o.on) {
             const f = s.fight;
             if (!f.on) {
                 let lastAI = -1, lastU = '';
@@ -256,7 +276,7 @@ async function onGen(type, params, dry) {
                 P('rpkit_cmb', combatText());
             } else P('rpkit_cmb', '');
         } else P('rpkit_cmb', '');
-        P('rpkit_grp', st.group && c.groupId ? groupDirective() : '', 0);
+        P('rpkit_grp', st.group && c.groupId && !o.on ? groupDirective() : '', 0);
     } catch (e) { console.error('[rpkit]', e); }
 }
 
@@ -265,28 +285,34 @@ async function onMsg(idx, type) {
         const c = C(), msg = c.chat[idx], st = cfg();
         if (!msg || msg.is_user || msg.is_system || type === 'impersonate') return;
         const s = S(); let t = msg.mes || '';
-        const before = t, trk = st.inv || st.combat;
+        const oo = st.ooc ? oocState() : { on: false };
+        const before = t, trk = st.inv || st.combat || st.ooc;
         if (trk) {
             if (type === 'swipe' || type === 'regenerate') {
                 const sn = s.snap[idx];
-                if (sn) { const o = JSON.parse(sn); s.inv = o.inv; s.cs = o.cs; s.fight = o.fight; }
+                if (sn) { const o = JSON.parse(sn); s.inv = o.inv; s.cs = o.cs; s.fight = o.fight; s.nts = o.nts || []; }
             } else if (type !== 'continue') {
                 for (const k of Object.keys(s.snap)) if (+k > idx || +k < idx - 8) delete s.snap[k];
-                s.snap[idx] = JSON.stringify({ inv: s.inv, cs: s.cs, fight: s.fight });
+                s.snap[idx] = JSON.stringify({ inv: s.inv, cs: s.cs, fight: s.fight, nts: s.nts || [] });
             }
             if (type !== 'continue') s.notes = [];
         }
         const grab = tag => { const o = []; t = t.replace(new RegExp(`<${tag}>([\\s\\S]*?)<\\/${tag}>`, 'gi'), (_, x) => { o.push(x); return ''; }); return o.join('\n'); };
-        const inv = grab('inv'), cs = grab('cs'), fi = grab('fight');
-        t = t.replace(/<(inv|fight|cs)>[\s\S]*$/i, '');
+        const inv = grab('inv'), cs = grab('cs'), fi = grab('fight'), nt = grab('note');
+        t = t.replace(/<(inv|fight|cs|note)>[\s\S]*$/i, '');
         t = trimCross(msg, t).trimEnd();
         if (trk) {
             if (st.inv && inv) applyInv(inv, msg.name, s.notes);
+            if (st.ooc && oo.on && nt) {
+                s.nts = s.nts || [];
+                for (const x of nt.split('\n').map(y => y.trim().slice(0, 200)).filter(Boolean)) if (!s.nts.includes(x)) s.nts.push(x);
+                s.nts = s.nts.slice(-12);
+            }
             if (st.combat) {
                 if (cs) applyCs(cs);
                 let ended = fi ? applyFight(fi) : false;
                 const f = s.fight;
-                if (f.on) {
+                if (f.on && !oo.on) {
                     if (ended) f.on = false;
                     else if (fi || KW.test(t)) f.calm = 0;
                     else if (++f.calm >= 3) f.on = false;
@@ -318,7 +344,7 @@ function ui() {
     const st = cfg();
     const box = (id, label) => `<label class="checkbox_label"><input type="checkbox" id="rpkit_${id}"><span>${label}</span></label>`;
     $('#extensions_settings2').append(`<div class="rpkit-settings"><div class="inline-drawer"><div class="inline-drawer-toggle inline-drawer-header"><b>RP Kit</b><div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div></div><div class="inline-drawer-content">
-${box('inv', 'Inventory')}${box('combat', 'Combat')}${box('group', 'Group chat fix')}${box('roles', 'Group fix: relabel other characters\' past turns (stronger)')}${box('aistats', 'Combat: AI-written stats (extra API call, may error on some APIs)')}
+${box('inv', 'Inventory')}${box('combat', 'Combat')}${box('group', 'Group chat fix')}${box('roles', 'Group fix: relabel other characters\' past turns (stronger)')}${box('ooc', 'OOC commands: ((ooc: message)) pauses roleplay until you say resume roleplay')}${box('aistats', 'Combat: AI-written stats (extra API call, may error on some APIs)')}
 <div class="menu_button" id="rpkit_edit">View / edit chat state</div><div class="menu_button" id="rpkit_reset">Reset chat state</div></div></div></div>`);
     for (const k of Object.keys(DEF)) $('#rpkit_' + k).prop('checked', st[k]).on('change', e => { cfg()[k] = e.target.checked; C().saveSettingsDebounced(); });
     $('#rpkit_edit').on('click', editState);
@@ -332,8 +358,8 @@ jQuery(() => {
     c.eventSource.on(ev.GENERATION_STARTED, onGen);
     c.eventSource.on(ev.MESSAGE_RECEIVED, onMsg);
     c.eventSource.on(ev.CHAT_COMPLETION_PROMPT_READY, onPromptReady);
-    c.eventSource.on(ev.CHAT_CHANGED, () => { P('rpkit_inv', ''); P('rpkit_cmb', ''); P('rpkit_grp', '', 0); });
+    c.eventSource.on(ev.CHAT_CHANGED, () => { P('rpkit_inv', ''); P('rpkit_cmb', ''); P('rpkit_nts', ''); P('rpkit_grp', '', 0); P('rpkit_ooc', '', 0); });
 });
 
-if (globalThis.__RPKIT_TEST) globalThis.__RPKIT_TEST = { applyInv, applyCs, applyFight, trimCross, invText, combatText, onPromptReady, S };
+if (globalThis.__RPKIT_TEST) globalThis.__RPKIT_TEST = { applyInv, applyCs, applyFight, trimCross, invText, combatText, onPromptReady, S, oocState, oocText };
 })();
