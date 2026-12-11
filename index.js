@@ -5,7 +5,7 @@ const K = 'rpkit', BAG = 25;
 const C = () => SillyTavern.getContext();
 const SLOTS = ['head', 'lhand', 'rhand', 'cloth', 'chest', 'armor', 'under', 'shoes'];
 const SL = { head: 'head', lhand: 'lhand', rhand: 'rhand', cloth: 'cloth', clothing: 'cloth', chest: 'chest', bra: 'chest', armor: 'armor', armour: 'armor', under: 'under', underwear: 'under', shoes: 'shoes', feet: 'shoes' };
-const DEF = { inv: true, combat: true, group: true, roles: true };
+const DEF = { inv: true, combat: true, group: true, roles: true, aistats: false };
 const KW = /\b(attack\w*|stab\w*|slash\w*|slic(e|es|ed|ing)|punch\w*|kick\w*|strik(e|es|ing)|struck|shoot\w*|fires? at|lunge\w*|tackl\w*|ambush\w*|duel\w*|fight\w*|brawl\w*|battle\w*|combat|smash\w*|impal\w*|behead\w*|hack(s|ed|ing)?|grappl\w*|draws? (his |her |their |my |a |the )?(sword|blade|dagger|axe|bow|weapon|knife|gun|spear))\b/i;
 
 const clamp = (n, a, b) => Math.min(b, Math.max(a, n));
@@ -156,6 +156,7 @@ function cardText(name) {
 const clean = s => (s || '').replace(/\|/g, '/').replace(/\{\{|\}\}/g, '').replace(/[{}]/g, '(').replace(/\s+/g, ' ').trim();
 async function genStats(name) {
     const card = clean(cardText(name)).slice(0, 1500);
+    if (!cfg().aistats) return heur(name, card);
     try {
         const p = `Assign D&D 5e combat stats to ${clean(name)} based on this description. Reply with ONLY nine integers separated by commas: STR,DEX,CON,INT,WIS,CHA (3-20),LEVEL (1-12),MAX HP,AC. Description: ${card || 'an ordinary adult'}`;
         const r = await C().executeSlashCommandsWithOptions('/genraw ' + p, { handleParserErrors: false, handleExecutionErrors: false });
@@ -317,7 +318,7 @@ function ui() {
     const st = cfg();
     const box = (id, label) => `<label class="checkbox_label"><input type="checkbox" id="rpkit_${id}"><span>${label}</span></label>`;
     $('#extensions_settings2').append(`<div class="rpkit-settings"><div class="inline-drawer"><div class="inline-drawer-toggle inline-drawer-header"><b>RP Kit</b><div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div></div><div class="inline-drawer-content">
-${box('inv', 'Inventory')}${box('combat', 'Combat')}${box('group', 'Group chat fix')}${box('roles', 'Group fix: relabel other characters\' past turns (stronger)')}
+${box('inv', 'Inventory')}${box('combat', 'Combat')}${box('group', 'Group chat fix')}${box('roles', 'Group fix: relabel other characters\' past turns (stronger)')}${box('aistats', 'Combat: AI-written stats (extra API call, may error on some APIs)')}
 <div class="menu_button" id="rpkit_edit">View / edit chat state</div><div class="menu_button" id="rpkit_reset">Reset chat state</div></div></div></div>`);
     for (const k of Object.keys(DEF)) $('#rpkit_' + k).prop('checked', st[k]).on('change', e => { cfg()[k] = e.target.checked; C().saveSettingsDebounced(); });
     $('#rpkit_edit').on('click', editState);
